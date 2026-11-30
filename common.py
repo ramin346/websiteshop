@@ -20,6 +20,7 @@ def initialize():
                 price bigint NOT NULL CHECK (price > 0), active boolean NOT NULL DEFAULT true
             );
             ALTER TABLE products ADD COLUMN IF NOT EXISTS photo bytea;
+            ALTER TABLE products ADD COLUMN IF NOT EXISTS deleted boolean NOT NULL DEFAULT false;
             CREATE TABLE IF NOT EXISTS orders (
                 id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
                 product_name text NOT NULL, price bigint NOT NULL, email text NOT NULL,
@@ -28,6 +29,10 @@ def initialize():
                     CHECK (status IN ('pending','processing','delivered','cancelled')),
                 delivery text, created_at timestamptz NOT NULL DEFAULT now()
             );
+            ALTER TABLE orders ADD COLUMN IF NOT EXISTS receipt bytea;
+            ALTER TABLE orders ADD COLUMN IF NOT EXISTS telegram_id bigint;
+            CREATE INDEX IF NOT EXISTS orders_telegram_id_idx ON orders (telegram_id, id DESC)
+                WHERE telegram_id IS NOT NULL;
             CREATE TABLE IF NOT EXISTS notices (
                 order_id bigint NOT NULL REFERENCES orders(id),
                 admin_id bigint NOT NULL, sent boolean NOT NULL DEFAULT false,

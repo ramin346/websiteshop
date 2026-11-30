@@ -9,10 +9,11 @@
 <strong dir="ltr">{{ card }}</strong></div>
 {% else %}<p class="notice">{{ payment }}</p>{% endif %}
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
-<form method="post">
+<form method="post" enctype="multipart/form-data">
 <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="price" value="{{ product.price }}">
 <label>ایمیل ارتباطی<input dir="ltr" type="email" name="email" maxlength="254" required autocomplete="email" value="{{ request.form.get('email','') }}"></label>
 <label>شماره پیگیری پرداخت<input dir="ltr" name="reference" minlength="4" maxlength="80" required value="{{ request.form.get('reference','') }}"></label>
+<label>عکس رسید پرداخت (اختیاری)<input type="file" name="receipt" accept="image/jpeg,image/png"><small>JPEG یا PNG، حداکثر ۳ مگابایت</small></label>
 <button class="button" type="submit">ثبت سفارش</button>
 </form>
 {% else %}<p class="notice">ثبت سفارش فعلاً در دسترس نیست.</p>{% endif %}
