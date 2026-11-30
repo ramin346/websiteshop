@@ -47,14 +47,14 @@ def digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def create_order(conn, product_id, price, email, reference, receipt, telegram_id=None):
+def create_order(conn, product_id, price, email, reference, receipt, telegram_id=None, wallet_paid=False):
     token = secrets.token_urlsafe(32)
     order = conn.execute("""
-        INSERT INTO orders (product_name,price,email,reference,token_hash,receipt,telegram_id)
-        SELECT name,price,%s,%s,%s,%s,%s FROM products
+        INSERT INTO orders (product_name,price,email,reference,token_hash,receipt,telegram_id,wallet_paid,status)
+        SELECT name,price,%s,%s,%s,%s,%s,%s,%s FROM products
         WHERE id=%s AND active AND NOT deleted AND price=%s
         RETURNING id
-    """, (email, reference, digest(token), receipt, telegram_id, product_id, price)).fetchone()
+    """, (email, reference, digest(token), receipt, telegram_id, wallet_paid, "processing" if wallet_paid else "pending", product_id, price)).fetchone()
     if not order:
         return None
     with conn.cursor() as cursor:

@@ -33,6 +33,20 @@ def initialize():
             ALTER TABLE orders ADD COLUMN IF NOT EXISTS telegram_id bigint;
             CREATE INDEX IF NOT EXISTS orders_telegram_id_idx ON orders (telegram_id, id DESC)
                 WHERE telegram_id IS NOT NULL;
+            ALTER TABLE orders ADD COLUMN IF NOT EXISTS wallet_paid boolean NOT NULL DEFAULT false;
+            CREATE TABLE IF NOT EXISTS wallets (
+                telegram_id bigint PRIMARY KEY CHECK (telegram_id > 0),
+                balance bigint NOT NULL CHECK (balance >= 0)
+            );
+            CREATE TABLE IF NOT EXISTS wallet_topups (
+                id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                telegram_id bigint NOT NULL CHECK (telegram_id > 0),
+                amount bigint NOT NULL CHECK (amount > 0),
+                receipt bytea NOT NULL,
+                status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected'))
+            );
+            CREATE INDEX IF NOT EXISTS wallet_topups_pending_idx ON wallet_topups (id)
+                WHERE status='pending';
             CREATE TABLE IF NOT EXISTS notices (
                 order_id bigint NOT NULL REFERENCES orders(id),
                 admin_id bigint NOT NULL, sent boolean NOT NULL DEFAULT false,

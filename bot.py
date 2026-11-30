@@ -1,4 +1,5 @@
 import io
+import json
 import logging
 import os
 import re
@@ -10,7 +11,7 @@ from pathlib import Path
 import requests
 
 from common import ADMINS, STATUS, admin_ids, db, get_setting, initialize, is_admin
-from orders import MAX_IMAGE_BYTES, create_order, jpeg_image, payment_options, valid_email, valid_reference
+from orders import MAX_IMAGE_BYTES, create_order, jpeg_image, payment_options
 
 TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 AGE_RECIPIENT = os.environ["BACKUP_AGE_RECIPIENT"]
@@ -87,7 +88,7 @@ MENU_ACTIONS = {
 def show_menu(admin):
     rows = [
         [button("🛍 محصولات", "menu:products"), button("➕ افزودن محصول", "menu:add")],
-        [button("📦 سفارش‌ها", "menu:orders")],
+        [button("📦 سفارش‌ها", "menu:orders"), button("💰 درخواست‌های شارژ", "wallet-requests")],
     ]
     if admin in ADMINS:
         rows.extend([
@@ -102,7 +103,7 @@ def show_menu(admin):
 def show_order(admin, order_id):
     with db() as conn:
         order = conn.execute("""
-            SELECT id,product_name,price,email,reference,status,receipt IS NOT NULL AS has_receipt
+            SELECT id,product_name,price,email,reference,status,telegram_id,wallet_paid,receipt IS NOT NULL AS has_receipt
             FROM orders WHERE id=%s
         """, (order_id,)).fetchone()
     if not order:
@@ -118,18 +119,21 @@ def show_order(admin, order_id):
     if order["has_receipt"]:
         rows.append([button("🧾 مشاهده عکس رسید", f"receipt:{order_id}")])
     rows.append([menu_button()])
+    contact = f"ایمیل: {order['email']}" if order["email"] else f"شناسه تلگرام: {order['telegram_id']}"
+    payment = "پرداخت با کیف پول" if order["wallet_paid"] else f"شناسه پرداخت: {order['reference']}"
     return send(admin, f"سفارش {order_id} · {order['product_name']}\n"
-                f"{order['price']:,} تومان · {STATUS[status]}\n"
-                f"ایمیل: {order['email']}\nشماره پرداخت: {order['reference']}", rows)
+                f"{order['price']:,} تومان · {STATUS[status]}\n{contact}\n{payment}", rows)
 
 
 def change_order(admin, order_id, before, after, delivery=None):
     with db() as conn:
         result = conn.execute("""
             UPDATE orders SET status=%s, delivery=%s
-            WHERE id=%s AND status=ANY(%s) RETURNING telegram_id
+            WHERE id=%s AND status=ANY(%s) RETURNING telegram_id,price,wallet_paid
         """, (after, delivery, order_id, before))
         changed = result.fetchone()
+        if changed and after == "cancelled" and changed["wallet_paid"]:
+            credit_wallet(conn, changed["telegram_id"], changed["price"])
     send(admin, "وضعیت سفارش ثبت شد." if changed else "وضعیت سفارش قبلاً تغییر کرده است.")
     if changed and changed["telegram_id"]:
         try:
@@ -249,6 +253,7 @@ def publish_product(admin, draft, photo=None):
 OWNER_PROMPTS = {
     "settings:card": ("card", "شماره ۱۶ رقمی کارت پرداخت را بفرست."),
     "settings:admin": ("admin", "شناسه عددی تلگرام مدیر جدید را بفرست."),
+    "settings:support": ("support", "نام کاربری عمومی پشتیبانی را بفرست. مثال: @your_support. برای برداشتن آیدی، «حذف» را بفرست."),
     "settings:emoji": ("emoji", "یک ایموجی پرمیوم را به‌صورت پیام بفرست. برای بازگشت به ایموجی معمولی، «حذف» را بفرست."),
 }
 DIGIT_MAP = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
@@ -261,7 +266,7 @@ def shop_settings(admin):
     return send(admin, f"تنظیمات فروشگاه\nکارت پرداخت: {card or 'در ربات ثبت نشده'}\nتعداد مدیران: {managers}", [
         [button("💳 ثبت یا تغییر شماره کارت", "settings:card")],
         [button("👤 افزودن مدیر", "settings:admin")],
-        [button("✨ ایموجی پرمیوم", "settings:emoji")],
+        [button("💬 آیدی پشتیبانی", "settings:support"), button("✨ ایموجی پرمیوم", "settings:emoji")],
         [menu_button()],
     ])
 
@@ -270,6 +275,13 @@ def settings_input(admin, kind, text):
     if admin not in ADMINS:
         DRAFTS.pop(admin, None)
         return
+    if kind == "support":
+        username = text.removeprefix("@")
+        if text != "حذف" and not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{2,31}", username):
+            return send(admin, "نام کاربری عمومی تلگرام را مثل @your_support بفرست.")
+        save_setting("support_username", "" if text == "حذف" else username)
+        DRAFTS.pop(admin, None)
+        return send(admin, "تنظیم پشتیبانی ذخیره شد.", [[button("تنظیمات فروشگاه", "settings")]])
     text = text.translate(DIGIT_MAP)
     if kind == "card":
         card = re.sub(r"[ -]", "", text)
@@ -379,7 +391,9 @@ def product_action(admin, verb, product_id):
 
 def customer_menu(customer):
     return send_menu(customer, "فروشگاه نوارا", [
-        [button("🛒 مشاهده محصولات", "shop:catalog"), button("📦 سفارش‌های من", "shop:orders")],
+        [button("🛒 مشاهده محصولات", "shop:catalog")],
+        [button("💰 کیف پول", "shop:wallet"), button("📦 خریدهای من", "shop:orders")],
+        [button("💬 ارتباط با پشتیبانی", "shop:support")],
     ])
 
 
@@ -393,7 +407,100 @@ def show_customer_order(customer, order_id):
     text = f"سفارش {order_id} · {order['product_name']}\n{STATUS[order['status']]}"
     if order["status"] == "delivered":
         text += f"\n\n{order['delivery']}"
-    return send(customer, text, [[button("سفارش‌های من", "shop:orders")]])
+    return send(customer, text, [[button("خریدهای من", "shop:orders")]])
+
+
+def credit_wallet(conn, customer, amount):
+    conn.execute("""
+        INSERT INTO wallets (telegram_id,balance) VALUES (%s,%s)
+        ON CONFLICT (telegram_id) DO UPDATE SET balance=wallets.balance+EXCLUDED.balance
+    """, (customer, amount))
+
+
+def show_wallet(customer):
+    with db() as conn:
+        account = conn.execute("SELECT balance FROM wallets WHERE telegram_id=%s", (customer,)).fetchone()
+        pending = conn.execute("""
+            SELECT count(*) AS total FROM wallet_topups WHERE telegram_id=%s AND status='pending'
+        """, (customer,)).fetchone()
+    balance = account["balance"] if account else 0
+    text = f"کیف پول\nموجودی: {balance:,} تومان"
+    if pending["total"]:
+        text += f"\nدرخواست شارژ در انتظار بررسی: {pending['total']}"
+    return send(customer, text, [[button("افزایش موجودی", "shop:topup")], [button("بازگشت", "shop:home")]])
+
+
+def start_topup(customer):
+    with db() as conn:
+        card, payment = payment_options(conn)
+    if not (card or payment):
+        return send(customer, "شارژ کیف پول فعلاً در دسترس نیست.")
+    DRAFTS[customer] = ("topup", {"stage": "amount", "instructions": f"شماره کارت: {card}" if card else payment})
+    return send(customer, "مبلغ شارژ را به تومان وارد کن.", [[button("انصراف", "shop:cancel")]])
+
+
+def topup_text(customer, draft, text):
+    if draft["stage"] == "amount":
+        amount = text.translate(DIGIT_MAP)
+        if not re.fullmatch(r"[0-9]{1,12}", amount) or not int(amount):
+            return send(customer, "مبلغ را با عدد مثبت و بدون فاصله وارد کن.")
+        draft.update(stage="receipt", amount=int(amount))
+    return send(customer, f"مبلغ شارژ: {draft['amount']:,} تومان\n{draft['instructions']}\n\nعکس رسید واریز را بفرست.",
+                [[button("انصراف", "shop:cancel")]])
+
+
+def finish_topup(customer, draft, receipt):
+    with db() as conn:
+        topup = conn.execute("""
+            INSERT INTO wallet_topups (telegram_id,amount,receipt) VALUES (%s,%s,%s) RETURNING id
+        """, (customer, draft["amount"], receipt)).fetchone()
+        admins = admin_ids(conn)
+    DRAFTS.pop(customer, None)
+    for admin in admins:
+        try:
+            send(admin, f"درخواست شارژ کیف پول {topup['id']} · {draft['amount']:,} تومان",
+                 [[button("بررسی درخواست", f"wallet-review:{topup['id']}")]])
+        except RuntimeError:
+            logging.warning("Wallet top-up notification could not be sent")
+    return send(customer, "رسید شارژ ثبت شد و در انتظار بررسی پرداخت است.", [[button("کیف پول", "shop:wallet")]])
+
+
+def wallet_requests(admin):
+    with db() as conn:
+        rows = conn.execute("SELECT id,amount FROM wallet_topups WHERE status='pending' ORDER BY id LIMIT 20").fetchall()
+    buttons = [[button(f"درخواست {row['id']} · {row['amount']:,} تومان", f"wallet-review:{row['id']}")] for row in rows]
+    buttons.append([menu_button()])
+    return send(admin, "درخواست‌های شارژ در انتظار بررسی" if rows else "درخواست شارژی در انتظار بررسی نیست.", buttons)
+
+
+def review_topup(admin, topup_id):
+    with db() as conn:
+        topup = conn.execute("SELECT telegram_id,amount,receipt,status FROM wallet_topups WHERE id=%s", (topup_id,)).fetchone()
+    if not topup or topup["status"] != "pending":
+        return send(admin, "این درخواست قبلاً بررسی شده یا پیدا نشد.")
+    rows = [[button("تأیید شارژ", f"wallet-approve:{topup_id}"), button("رد درخواست", f"wallet-reject:{topup_id}")]]
+    return telegram("sendPhoto", {"chat_id": admin,
+                                 "caption": f"درخواست شارژ {topup_id} · {topup['amount']:,} تومان\nشناسه مشتری: {topup['telegram_id']}",
+                                 "reply_markup": json.dumps({"inline_keyboard": rows}, ensure_ascii=False)},
+                    files={"photo": ("receipt.jpg", io.BytesIO(topup["receipt"]), "image/jpeg")})
+
+
+def resolve_topup(admin, topup_id, approve):
+    status = "approved" if approve else "rejected"
+    with db() as conn:
+        topup = conn.execute("""
+            UPDATE wallet_topups SET status=%s WHERE id=%s AND status='pending' RETURNING telegram_id,amount
+        """, (status, topup_id)).fetchone()
+        if topup and approve:
+            credit_wallet(conn, topup["telegram_id"], topup["amount"])
+    if not topup:
+        return send(admin, "این درخواست قبلاً بررسی شده یا پیدا نشد.")
+    note = f"کیف پولت {topup['amount']:,} تومان شارژ شد." if approve else "درخواست شارژ کیف پول رد شد."
+    try:
+        send(topup["telegram_id"], note, [[button("کیف پول", "shop:wallet")]])
+    except RuntimeError:
+        logging.warning("Wallet result could not be sent")
+    return send(admin, "نتیجه بررسی ثبت شد.", [[button("درخواست‌های شارژ", "wallet-requests")]])
 
 
 def start_purchase(customer, product_id):
@@ -402,45 +509,56 @@ def start_purchase(customer, product_id):
             SELECT id,name,description,price FROM products WHERE id=%s AND active AND NOT deleted
         """, (product_id,)).fetchone()
         card, payment = payment_options(conn)
-    if not product or not (card or payment):
+        wallet = conn.execute("SELECT balance FROM wallets WHERE telegram_id=%s", (customer,)).fetchone()
+    if not product or not ((card or payment) or (wallet and wallet["balance"] >= product["price"])):
         return send(customer, "این محصول فعلاً برای خرید در دسترس نیست.", [[button("محصولات", "shop:catalog")]])
-    DRAFTS[customer] = ("purchase", {"id": product_id, "price": product["price"], "stage": "email",
-                                      "nonce": secrets.token_hex(8)})
-    instructions = f"شماره کارت پرداخت: {card}" if card else payment
-    return send(customer, f"{product['name']} · {product['price']:,} تومان\n{product['description']}\n\n"
-                f"{instructions}\n\nایمیل ارتباطی‌ات را بفرست.", [[button("انصراف", "shop:cancel")]])
+    nonce = secrets.token_hex(8)
+    DRAFTS[customer] = ("purchase", {"id": product_id, "price": product["price"],
+                                      "direct": bool(card or payment), "nonce": nonce})
+    text = f"{product['name']} · {product['price']:,} تومان\n{product['description']}"
+    if card or payment:
+        instructions = f"شماره کارت پرداخت: {card}" if card else payment
+        text += f"\n\n{instructions[:2300]}\n\nبعد از واریز، عکس رسید را بفرست."
+    rows = [[button("پرداخت از کیف پول", f"shop:pay-wallet:{nonce}")],
+            [button("انصراف", "shop:cancel")]]
+    return send(customer, text, rows)
 
 
-def purchase_text(customer, draft, text):
-    if draft["stage"] == "email":
-        if not valid_email(text):
-            return send(customer, "یک ایمیل معتبر بفرست.")
-        draft.update(stage="reference", email=text)
-        return send(customer, "شماره پیگیری واریز را بفرست.", [[button("انصراف", "shop:cancel")]])
-    if draft["stage"] == "reference":
-        if not valid_reference(text):
-            return send(customer, "شماره پیگیری را با ۴ تا ۸۰ نویسه و بدون فاصله بفرست.")
-        draft.update(stage="receipt", reference=text)
-    return send(customer, "عکس رسید پرداخت را بفرست یا سفارش را بدون عکس ثبت کن.", [
-        [button("ثبت بدون عکس", f"shop:skip:{draft['nonce']}"), button("انصراف", "shop:cancel")],
-    ])
-
-
-def finish_purchase(customer, draft, receipt=None):
+def finish_purchase(customer, draft, receipt=None, wallet_paid=False):
     with db() as conn:
-        order = create_order(conn, draft["id"], draft["price"], draft["email"], draft["reference"], receipt, customer)
+        if wallet_paid:
+            account = conn.execute("""
+                SELECT balance FROM wallets WHERE telegram_id=%s FOR UPDATE
+            """, (customer,)).fetchone()
+            if not account or account["balance"] < draft["price"]:
+                return send(customer, "موجودی کیف پول کافی نیست. می‌توانی از منوی کیف پول آن را شارژ کنی.",
+                            [[button("کیف پول", "shop:wallet")]])
+        order = create_order(conn, draft["id"], draft["price"], "", f"TG-{draft['nonce']}", receipt, customer,
+                             wallet_paid=wallet_paid)
+        if order and wallet_paid:
+            conn.execute("UPDATE wallets SET balance=balance-%s WHERE telegram_id=%s", (draft["price"], customer))
     DRAFTS.pop(customer, None)
     if not order:
-        return send(customer, "قیمت یا وضعیت محصول پس از شروع خرید تغییر کرده است. اگر واریز کردی، شماره پیگیری را نگه دار.",
-                    [[button("محصولات", "shop:catalog")]])
+        return send(customer, "قیمت یا وضعیت محصول تغییر کرده است. اگر واریز کردی، رسید را برای پشتیبانی نگه دار.",
+                    [[button("ارتباط با پشتیبانی", "shop:support"), button("محصولات", "shop:catalog")]])
     return show_customer_order(customer, order[0])
 
 
 def shop_callback(customer, action):
     if action in ("home", "cancel"):
-        if DRAFTS.get(customer, (None,))[0] == "purchase":
+        if DRAFTS.get(customer, (None,))[0] in ("purchase", "topup"):
             DRAFTS.pop(customer)
         return customer_menu(customer)
+    if action == "wallet":
+        return show_wallet(customer)
+    if action == "topup":
+        return start_topup(customer)
+    if action == "support":
+        username = setting("support_username")
+        rows = [[button("بازگشت", "shop:home")]]
+        if username:
+            rows.insert(0, [{"text": "گفت‌وگو با پشتیبانی", "url": f"https://t.me/{username}"}])
+        return send(customer, f"پشتیبانی فروشگاه: @{username}" if username else "آیدی پشتیبانی هنوز ثبت نشده است.", rows)
     if action == "catalog":
         with db() as conn:
             products = conn.execute("SELECT id,name,price FROM products WHERE active AND NOT deleted ORDER BY id DESC LIMIT 50").fetchall()
@@ -456,10 +574,10 @@ def shop_callback(customer, action):
         rows.append([button("بازگشت", "shop:home")])
         return send(customer, "سفارش‌های اخیر تو" if orders else "هنوز سفارشی ثبت نکرده‌ای.", rows)
     verb, _, value = action.partition(":")
-    if verb == "skip":
+    if verb == "pay-wallet":
         kind, draft = DRAFTS.get(customer, (None, None))
-        if kind == "purchase" and draft["stage"] == "receipt" and value == draft["nonce"]:
-            return finish_purchase(customer, draft)
+        if kind == "purchase" and value == draft["nonce"]:
+            return finish_purchase(customer, draft, wallet_paid=True)
     elif re.fullmatch(r"[0-9]{1,18}", value):
         if verb == "order":
             return show_customer_order(customer, int(value))
@@ -468,6 +586,8 @@ def shop_callback(customer, action):
 
 
 def callback(admin, action):
+    if action == "wallet-requests":
+        return wallet_requests(admin)
     if action.startswith(("settings", "save-card:")):
         if admin not in ADMINS:
             return
@@ -507,6 +627,10 @@ def callback(admin, action):
     if verb in {"product", "product-toggle", "delete-product", "confirm-delete", "remove-photo",
                 "edit-name", "edit-price", "edit-description", "edit-photo"}:
         return product_action(admin, verb, order_id)
+    if verb == "wallet-review":
+        return review_topup(admin, order_id)
+    if verb in ("wallet-approve", "wallet-reject"):
+        return resolve_topup(admin, order_id, verb == "wallet-approve")
     if verb == "receipt":
         return show_receipt(admin, order_id)
     if verb == "open":
@@ -594,7 +718,7 @@ def message(admin, text):
     if not draft:
         return
     kind, value = draft
-    if kind in ("card", "card_preview", "admin"):
+    if kind in ("card", "card_preview", "admin", "support"):
         return settings_input(admin, "card" if kind == "card_preview" else kind, text)
     if kind == "product":
         return product_text(admin, value, text)
@@ -631,18 +755,23 @@ def handle(update):
         return shop_callback(user, "home")
     if command == "/myorders":
         return shop_callback(user, "orders")
-    if kind == "purchase":
+    if kind in ("purchase", "topup"):
         if command == "/cancel":
             return shop_callback(user, "cancel")
         if command.startswith("/"):
             return send(user, "برای انصراف /cancel را بزن.")
-        if text:
-            return purchase_text(user, draft, text)
-        if draft["stage"] == "receipt" and data.get("photo"):
+        if kind == "topup" and text:
+            return topup_text(user, draft, text)
+        needs_receipt = draft["direct"] if kind == "purchase" else draft["stage"] == "receipt"
+        if needs_receipt and data.get("photo"):
             receipt = download_photo(data["photo"])
             if receipt:
-                return finish_purchase(user, draft, receipt)
-        return send(user, "در این مرحله متن خواسته‌شده یا عکس رسید را با گزینهٔ عکس تلگرام بفرست.")
+                return finish_purchase(user, draft, receipt) if kind == "purchase" else finish_topup(user, draft, receipt)
+        if needs_receipt:
+            return send(user, "عکس رسید واریز را با گزینهٔ ارسال عکس تلگرام بفرست.")
+        if kind == "purchase":
+            return send(user, "برای این خرید از دکمه پرداخت کیف پول استفاده کن.")
+        return send(user, "مبلغ شارژ را به تومان وارد کن.")
     if not manager:
         return customer_menu(user) if command.startswith("/") else None
     if kind == "emoji" and user in ADMINS and text and not command.startswith("/"):
