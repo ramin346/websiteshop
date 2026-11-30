@@ -9,7 +9,7 @@ from pathlib import Path
 
 import requests
 
-from common import ADMINS, STATUS, db, initialize
+from common import ADMINS, STATUS, admin_ids, db, get_setting, initialize, is_admin
 
 TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 AGE_RECIPIENT = os.environ["BACKUP_AGE_RECIPIENT"]
@@ -67,12 +67,18 @@ MENU_ACTIONS = {
 
 
 def show_menu(admin):
-    return send(admin, "مدیریت فروشگاه نوارا\nیکی از گزینه‌ها را انتخاب کن.", [
+    rows = [
         [button("🛍 محصولات", "menu:products"), button("➕ افزودن محصول", "menu:add")],
         [button("📦 سفارش‌ها", "menu:orders")],
-        [button("💾 دریافت بکاپ", "menu:backup"), button("🔄 به‌روزرسانی", "menu:update")],
-        [button("راهنمای دستورها", "menu:help")],
-    ])
+    ]
+    if admin in ADMINS:
+        rows.extend([
+            [button("⚙️ تنظیمات فروشگاه", "settings")],
+            [button("💾 دریافت بکاپ", "menu:backup"), button("🔄 به‌روزرسانی", "menu:update")],
+        ])
+    rows.append([button("راهنمای دستورها", "menu:help")])
+    return send(admin, "مدیریت فروشگاه نوارا\nیکی از گزینه‌ها را انتخاب کن.", rows)
+
 
 
 def show_order(admin, order_id):
@@ -123,8 +129,7 @@ def backup(admin):
 
 def setting(key):
     with db() as conn:
-        result = conn.execute("SELECT value FROM settings WHERE name=%s", (key,)).fetchone()
-    return result["value"] if result else None
+        return get_setting(conn, key)
 
 
 def save_setting(key, value):
@@ -138,8 +143,9 @@ def save_setting(key, value):
 def notifications():
     with db() as conn:
         pending = conn.execute("SELECT * FROM notices WHERE NOT sent ORDER BY order_id LIMIT 20").fetchall()
+        admins = admin_ids(conn) if pending else set()
     for item in pending:
-        if item["admin_id"] in ADMINS:
+        if item["admin_id"] in admins:
             try:
                 show_order(item["admin_id"], item["order_id"])
             except RuntimeError:
@@ -211,7 +217,69 @@ def publish_product(admin, draft, photo=None):
                 [[button("مشاهده محصولات", "menu:products")], [menu_button()]])
 
 
+OWNER_PROMPTS = {
+    "settings:card": ("card", "شماره ۱۶ رقمی کارت پرداخت را بفرست."),
+    "settings:admin": ("admin", "شناسه عددی تلگرام مدیر جدید را بفرست."),
+}
+DIGIT_MAP = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+
+
+def shop_settings(admin):
+    card = setting("payment_card")
+    with db() as conn:
+        managers = len(admin_ids(conn))
+    return send(admin, f"تنظیمات فروشگاه\nکارت پرداخت: {card or 'در ربات ثبت نشده'}\nتعداد مدیران: {managers}", [
+        [button("💳 ثبت یا تغییر شماره کارت", "settings:card")],
+        [button("👤 افزودن مدیر", "settings:admin")],
+        [menu_button()],
+    ])
+
+
+def settings_input(admin, kind, text):
+    if admin not in ADMINS:
+        DRAFTS.pop(admin, None)
+        return
+    text = text.translate(DIGIT_MAP)
+    if kind == "card":
+        card = re.sub(r"[ -]", "", text)
+        if not re.fullmatch(r"[0-9]{16}", card):
+            return send(admin, "شماره کارت باید دقیقاً ۱۶ رقم باشد.")
+        nonce = secrets.token_hex(8)
+        DRAFTS[admin] = ("card_preview", (nonce, card))
+        return send(admin, f"این شماره کارت در صفحه خرید نمایش داده شود؟\n{card}", [
+            [button("تأیید شماره کارت", f"save-card:{nonce}"), button("انصراف", "menu:cancel")],
+        ])
+    if not re.fullmatch(r"[0-9]{1,16}", text) or not 0 < int(text) < 2**52:
+        return send(admin, "یک شناسه عددی معتبر تلگرام بفرست.")
+    new_admin = int(text)
+    if new_admin in ADMINS:
+        return send(admin, "این شناسه از قبل مدیر اصلی است.")
+    with db() as conn:
+        row = conn.execute("""
+            INSERT INTO telegram_admins (admin_id) VALUES (%s)
+            ON CONFLICT DO NOTHING RETURNING admin_id
+        """, (new_admin,)).fetchone()
+    DRAFTS.pop(admin, None)
+    result = "مدیر اضافه شد. برای دریافت اعلان، در چت خصوصی ربات Start بزند." if row else "این شناسه از قبل مدیر است."
+    return send(admin, result, [[button("تنظیمات فروشگاه", "settings")]])
+
+
 def callback(admin, action):
+    if action.startswith(("settings", "save-card:")):
+        if admin not in ADMINS:
+            return
+        if action == "settings":
+            return shop_settings(admin)
+        if action in OWNER_PROMPTS:
+            kind, prompt = OWNER_PROMPTS[action]
+            DRAFTS[admin] = (kind, None)
+            return send(admin, prompt, [[button("انصراف", "menu:cancel")]])
+        kind, draft = DRAFTS.get(admin, (None, None))
+        if kind == "card_preview" and action == f"save-card:{draft[0]}":
+            save_setting("payment_card", draft[1])
+            DRAFTS.pop(admin, None)
+            return send(admin, "شماره کارت در صفحه خرید ثبت شد.", [[button("تنظیمات فروشگاه", "settings")]])
+        return
     if action in MENU_ACTIONS:
         return message(admin, MENU_ACTIONS[action])
     if action.startswith("skip-photo:"):
@@ -220,6 +288,8 @@ def callback(admin, action):
             return publish_product(admin, draft)
         return
     if action == "update":
+        if admin not in ADMINS:
+            return
         if not (CONTROL / "enabled").exists():
             return send(admin, "سرویس به‌روزرسانی سرور هنوز فعال نشده است.")
         try:
@@ -254,12 +324,19 @@ def message(admin, text):
     if command == "/start":
         return show_menu(admin)
     if command == "/help":
-        return send(admin, "/add افزودن محصول\n/products فهرست محصولات\n"
-                    "/price شناسه قیمت\n/toggle شناسه\n/orders فهرست سفارش‌ها\n"
-                    "/order شماره\n/backup بکاپ\n/update به‌روزرسانی\n/cancel انصراف", [[menu_button()]])
+        commands = (
+            "/add افزودن محصول\n/products فهرست محصولات\n"
+            "/price شناسه قیمت\n/toggle شناسه\n/orders فهرست سفارش‌ها\n"
+            "/order شماره\n/cancel انصراف"
+        )
+        if admin in ADMINS:
+            commands += "\n/backup بکاپ\n/update به‌روزرسانی"
+        return send(admin, commands, [[menu_button()]])
     if command == "/cancel":
         DRAFTS.pop(admin, None)
         return send(admin, "عملیات جاری لغو شد.", [[menu_button()]])
+    if command in ("/update", "/updaete", "/backup") and admin not in ADMINS:
+        return send(admin, "این دستور در دسترس مدیران اصلی است.", [[menu_button()]])
     if command in ("/update", "/updaete"):
         return send(admin, "نسخه جدید از شاخه تنظیم‌شده روی سرور دریافت شود؟",
                     [[button("تأیید به‌روزرسانی", "update")], [menu_button()]])
@@ -308,6 +385,8 @@ def message(admin, text):
     if not draft:
         return
     kind, value = draft
+    if kind in ("card", "card_preview", "admin"):
+        return settings_input(admin, "card" if kind == "card_preview" else kind, text)
     if kind == "product":
         return product_text(admin, value, text)
     if kind in ("delivery", "preview"):
@@ -323,7 +402,7 @@ def handle(update):
     data = update.get("callback_query") or update.get("message") or {}
     chat = (data.get("message") or data).get("chat", {})
     admin = data.get("from", {}).get("id")
-    if chat.get("type") != "private" or admin not in ADMINS or chat.get("id") != admin:
+    if chat.get("type") != "private" or not isinstance(admin, int) or chat.get("id") != admin or not is_admin(admin):
         return
     if "callback_query" in update:
         telegram("answerCallbackQuery", {"callback_query_id": data["id"]})
@@ -375,7 +454,7 @@ def main():
                     logging.warning("Management command failed")
                     data = update.get("callback_query") or update.get("message") or {}
                     admin = data.get("from", {}).get("id")
-                    if admin in ADMINS:
+                    if isinstance(admin, int) and is_admin(admin):
                         try:
                             send(admin, "عملیات انجام نشد. دوباره تلاش کن.")
                         except RuntimeError:

@@ -6,7 +6,7 @@ import secrets
 from flask import Flask, Response, abort, redirect, render_template, request, session, url_for
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from common import ADMINS, STATUS, db, initialize
+from common import STATUS, admin_ids, db, get_setting, initialize
 
 app = Flask(__name__)
 app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1)
@@ -64,14 +64,16 @@ def product_photo(product_id):
 def buy(product_id):
     if not 0 < product_id < 2**63:
         abort(404)
-    payment = os.getenv("PAYMENT_INSTRUCTIONS", "").strip()
     error = None
     with db() as conn:
         product = conn.execute("SELECT id,name,description,price,photo IS NOT NULL AS has_photo FROM products WHERE id=%s AND active", (product_id,)).fetchone()
         if not product:
             abort(404)
+        admins = admin_ids(conn)
+        card = get_setting(conn, "payment_card") if admins else None
+        payment = os.getenv("PAYMENT_INSTRUCTIONS", "").strip() if admins and not card else ""
         if request.method == "POST":
-            if not payment or not ADMINS:
+            if not (card or payment):
                 abort(503)
             if not secrets.compare_digest(request.form.get("csrf", "").encode(), session.get("csrf", "!").encode()):
                 abort(400)
@@ -91,10 +93,10 @@ def buy(product_id):
                 if order:
                     with conn.cursor() as cursor:
                         cursor.executemany("INSERT INTO notices (order_id,admin_id) VALUES (%s,%s)",
-                                           [(order["id"], admin) for admin in ADMINS])
+                                           [(order["id"], admin) for admin in admins])
                     return redirect(url_for("track", token=token), code=303)
                 error = "پلن تغییر کرده است. صفحه را دوباره باز کنید."
-    return render_template("buy.html", product=product, payment=payment if ADMINS else "",
+    return render_template("buy.html", product=product, payment=payment, card=card,
                            csrf=session.setdefault("csrf", secrets.token_urlsafe(32)), error=error)
 
 

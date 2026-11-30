@@ -33,6 +33,9 @@ def initialize():
                 admin_id bigint NOT NULL, sent boolean NOT NULL DEFAULT false,
                 PRIMARY KEY (order_id, admin_id)
             );
+            CREATE TABLE IF NOT EXISTS telegram_admins (
+                admin_id bigint PRIMARY KEY CHECK (admin_id > 0)
+            );
             CREATE TABLE IF NOT EXISTS settings (
                 name text PRIMARY KEY, value text NOT NULL
             );
@@ -46,3 +49,19 @@ STATUS = {
     "cancelled": "لغو شد",
 }
 ADMINS = {int(value) for value in os.getenv("TELEGRAM_ADMIN_IDS", "").split(",") if value.strip()}
+
+
+def admin_ids(conn):
+    return ADMINS | {row["admin_id"] for row in conn.execute("SELECT admin_id FROM telegram_admins")}
+
+
+def is_admin(admin_id):
+    if admin_id in ADMINS:
+        return True
+    with db() as conn:
+        return conn.execute("SELECT 1 FROM telegram_admins WHERE admin_id=%s", (admin_id,)).fetchone() is not None
+
+
+def get_setting(conn, key):
+    result = conn.execute("SELECT value FROM settings WHERE name=%s", (key,)).fetchone()
+    return result["value"] if result else None

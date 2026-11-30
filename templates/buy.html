@@ -2,8 +2,12 @@
 {% block title %}ثبت سفارش | نوارا{% endblock %}
 {% block content %}
 <section class="panel card"><p class="eyebrow">ثبت سفارش</p><h1>{{ product.name }}</h1>{% if product.has_photo %}<img class="product-photo" src="{{ url_for('product_photo', product_id=product.id) }}" alt="">{% endif %}<p>{{ product.description }}</p><div class="price">{{ product.price|money }} <small>تومان</small></div>
-{% if payment %}
-<h2>راهنمای پرداخت</h2><p class="notice">{{ payment }}</p>
+{% if card or payment %}
+<h2>راهنمای پرداخت</h2>
+{% if card %}
+<div class="notice">مبلغ سفارش را به کارت زیر واریز کن و شماره پیگیری را وارد کن.
+<strong dir="ltr">{{ card }}</strong></div>
+{% else %}<p class="notice">{{ payment }}</p>{% endif %}
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
 <form method="post">
 <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="price" value="{{ product.price }}">
