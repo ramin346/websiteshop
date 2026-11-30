@@ -3,7 +3,7 @@ import os
 import re
 import secrets
 
-from flask import Flask, abort, redirect, render_template, request, session, url_for
+from flask import Flask, Response, abort, redirect, render_template, request, session, url_for
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from common import ADMINS, STATUS, db, initialize
@@ -45,8 +45,19 @@ def health():
 @app.get("/")
 def home():
     with db() as conn:
-        products = conn.execute("SELECT * FROM products WHERE active ORDER BY price,id").fetchall()
+        products = conn.execute("SELECT id,name,description,price,photo IS NOT NULL AS has_photo FROM products WHERE active ORDER BY price,id").fetchall()
     return render_template("shop.html", products=products)
+
+
+@app.get("/products/<int:product_id>/photo")
+def product_photo(product_id):
+    if not 0 < product_id < 2**63:
+        abort(404)
+    with db() as conn:
+        product = conn.execute("SELECT photo FROM products WHERE id=%s AND active", (product_id,)).fetchone()
+    if not product or product["photo"] is None:
+        abort(404)
+    return Response(product["photo"], mimetype="image/jpeg")
 
 
 @app.route("/buy/<int:product_id>", methods=["GET", "POST"])
@@ -56,7 +67,7 @@ def buy(product_id):
     payment = os.getenv("PAYMENT_INSTRUCTIONS", "").strip()
     error = None
     with db() as conn:
-        product = conn.execute("SELECT * FROM products WHERE id=%s AND active", (product_id,)).fetchone()
+        product = conn.execute("SELECT id,name,description,price,photo IS NOT NULL AS has_photo FROM products WHERE id=%s AND active", (product_id,)).fetchone()
         if not product:
             abort(404)
         if request.method == "POST":

@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% block title %}ثبت سفارش | نوارا{% endblock %}
 {% block content %}
-<section class="panel card"><p class="eyebrow">ثبت سفارش</p><h1>{{ product.name }}</h1><p>{{ product.description }}</p><div class="price">{{ product.price|money }} <small>تومان</small></div>
+<section class="panel card"><p class="eyebrow">ثبت سفارش</p><h1>{{ product.name }}</h1>{% if product.has_photo %}<img class="product-photo" src="{{ url_for('product_photo', product_id=product.id) }}" alt="">{% endif %}<p>{{ product.description }}</p><div class="price">{{ product.price|money }} <small>تومان</small></div>
 {% if payment %}
 <h2>راهنمای پرداخت</h2><p class="notice">{{ payment }}</p>
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}

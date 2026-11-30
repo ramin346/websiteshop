@@ -19,6 +19,7 @@ def initialize():
                 name text NOT NULL, description text NOT NULL,
                 price bigint NOT NULL CHECK (price > 0), active boolean NOT NULL DEFAULT true
             );
+            ALTER TABLE products ADD COLUMN IF NOT EXISTS photo bytea;
             CREATE TABLE IF NOT EXISTS orders (
                 id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
                 product_name text NOT NULL, price bigint NOT NULL, email text NOT NULL,

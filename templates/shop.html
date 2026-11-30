@@ -13,7 +13,7 @@
 <div class="section-head"><h2>پلن‌ها</h2><p>جزئیات و هزینه هر پلن را پیش از ثبت سفارش ببین.</p></div>
 <div class="grid">
 {% for product in products %}
-<article class="card"><span class="tile" aria-hidden="true">✦</span><h3>{{ product.name }}</h3><p>{{ product.description }}</p><div class="price">{{ product.price|money }} <small>تومان</small></div><a class="button" href="{{ url_for('buy', product_id=product.id) }}">انتخاب پلن</a></article>
+<article class="card">{% if product.has_photo %}<img class="product-photo" src="{{ url_for('product_photo', product_id=product.id) }}" alt="" loading="lazy">{% else %}<span class="tile" aria-hidden="true">✦</span>{% endif %}<h3>{{ product.name }}</h3><p>{{ product.description }}</p><div class="price">{{ product.price|money }} <small>تومان</small></div><a class="button" href="{{ url_for('buy', product_id=product.id) }}">انتخاب پلن</a></article>
 {% else %}
 <div class="card empty"><h3>هنوز پلنی به فروشگاه اضافه نشده</h3><p>پلن‌های جدید پس از انتشار در همین بخش نمایش داده می‌شوند.</p></div>
 {% endfor %}

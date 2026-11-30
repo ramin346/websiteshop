@@ -2,6 +2,7 @@ import io
 import logging
 import os
 import re
+import secrets
 import subprocess
 import time
 from pathlib import Path
@@ -17,6 +18,13 @@ CONTROL = Path("/control")
 DRAFTS = {}
 HTTP = requests.Session()
 INTERVAL = 12 * 60 * 60
+MAX_PHOTO_BYTES = 1024 * 1024
+PRODUCT_PROMPTS = {
+    "name": "نام محصول را بفرست.",
+    "price": "قیمت را به تومان وارد کن. مثال: ۲۵۰۰۰۰",
+    "description": "توضیح محصول را بفرست.",
+    "photo": "عکس محصول را بفرست یا محصول را بدون عکس منتشر کن.",
+}
 
 
 def telegram(method, data, files=None, timeout=12):
@@ -142,9 +150,75 @@ def notifications():
                          (item["order_id"], item["admin_id"]))
 
 
+def product_prompt(admin, stage, draft, error=None):
+    keys = [[button("انصراف", "menu:cancel")]]
+    if stage == "photo":
+        keys.insert(0, [button("انتشار بدون عکس", f"skip-photo:{draft['nonce']}")])
+    prompt = PRODUCT_PROMPTS[stage]
+    return send(admin, f"{error}\n\n{prompt}" if error else prompt, keys)
+
+
+def product_text(admin, draft, text):
+    stage = draft["stage"]
+    if stage == "name" and 1 <= len(text) <= 75 and "\n" not in text:
+        draft.update(name=text, stage="price")
+    elif stage == "price" and re.fullmatch(r"[0-9۰-۹٠-٩]{1,12}", text) and int(text):
+        draft.update(price=int(text), stage="description")
+    elif stage == "description" and 1 <= len(text) <= 700:
+        draft.update(description=text, stage="photo")
+    else:
+        errors = {
+            "name": "نام محصول باید در یک خط و حداکثر ۷۵ نویسه باشد.",
+            "price": "قیمت باید یک عدد مثبت بدون جداکننده باشد.",
+            "description": "توضیح باید بین ۱ تا ۷۰۰ نویسه باشد.",
+            "photo": "عکس را با گزینهٔ ارسال عکس تلگرام بفرست.",
+        }
+        return product_prompt(admin, stage, draft, errors[stage])
+    return product_prompt(admin, draft["stage"], draft)
+
+
+def download_photo(photos):
+    for photo in reversed(photos):
+        if photo.get("file_size", 0) > MAX_PHOTO_BYTES:
+            continue
+        file_path = telegram("getFile", {"file_id": photo["file_id"]}).get("file_path", "")
+        if not re.fullmatch(r"photos/[\w.-]+", file_path, flags=re.ASCII):
+            continue
+        try:
+            with HTTP.get(f"https://api.telegram.org/file/bot{TOKEN}/{file_path}", stream=True,
+                          timeout=(5, 10), allow_redirects=False) as response:
+                if response.status_code != 200:
+                    raise RuntimeError("دریافت عکس از تلگرام انجام نشد.")
+                image = bytearray()
+                for chunk in response.iter_content(chunk_size=32768):
+                    image.extend(chunk)
+                    if len(image) > MAX_PHOTO_BYTES:
+                        break
+        except requests.RequestException:
+            raise RuntimeError("دریافت عکس از تلگرام انجام نشد.") from None
+        if len(image) <= MAX_PHOTO_BYTES and image.startswith(b"\xff\xd8\xff") and image.endswith(b"\xff\xd9"):
+            return bytes(image)
+    return None
+
+
+def publish_product(admin, draft, photo=None):
+    with db() as conn:
+        product = conn.execute("""
+            INSERT INTO products (name,price,description,photo) VALUES (%s,%s,%s,%s) RETURNING id
+        """, (draft["name"], draft["price"], draft["description"], photo)).fetchone()
+    DRAFTS.pop(admin, None)
+    return send(admin, f"محصول منتشر شد. شناسه {product['id']}",
+                [[button("مشاهده محصولات", "menu:products")], [menu_button()]])
+
+
 def callback(admin, action):
     if action in MENU_ACTIONS:
         return message(admin, MENU_ACTIONS[action])
+    if action.startswith("skip-photo:"):
+        kind, draft = DRAFTS.get(admin, (None, None))
+        if kind == "product" and draft["stage"] == "photo" and action == f"skip-photo:{draft['nonce']}":
+            return publish_product(admin, draft)
+        return
     if action == "update":
         if not (CONTROL / "enabled").exists():
             return send(admin, "سرویس به‌روزرسانی سرور هنوز فعال نشده است.")
@@ -193,13 +267,13 @@ def message(admin, text):
         backup(admin)
         return
     if command == "/add":
-        DRAFTS[admin] = ("product", None)
-        return send(admin, "سه خط بفرست\nنام محصول\nقیمت به تومان (عدد)\nتوضیح محصول",
-                    [[button("انصراف", "menu:cancel")]])
+        draft = {"stage": "name", "nonce": secrets.token_hex(8)}
+        DRAFTS[admin] = ("product", draft)
+        return product_prompt(admin, "name", draft)
     if command in ("/products", "/orders"):
         with db() as conn:
             if command == "/products":
-                rows = conn.execute("SELECT * FROM products ORDER BY id DESC LIMIT 25").fetchall()
+                rows = conn.execute("SELECT id,name,price,active FROM products ORDER BY id DESC LIMIT 25").fetchall()
                 lines = [f"{r['id']} · {r['name']} · {r['price']:,} · {'فعال' if r['active'] else 'غیرفعال'}" for r in rows]
             else:
                 rows = conn.execute("SELECT * FROM orders ORDER BY id DESC LIMIT 25").fetchall()
@@ -235,18 +309,7 @@ def message(admin, text):
         return
     kind, value = draft
     if kind == "product":
-        parts = text.split("\n", 2)
-        if len(parts) != 3:
-            return send(admin, "نام، قیمت و توضیح را در سه خط بفرست.")
-        name, price, description = (part.strip() for part in parts)
-        if not 1 <= len(name) <= 75 or not 1 <= len(description) <= 700 or not re.fullmatch(r"[0-9۰-۹٠-٩]{1,12}", price) or not int(price):
-            return send(admin, "نام حداکثر ۷۵ حرف، توضیح حداکثر ۷۰۰ حرف و قیمت یک عدد مثبت باشد.")
-        with db() as conn:
-            product = conn.execute("INSERT INTO products (name,price,description) VALUES (%s,%s,%s) RETURNING id",
-                                   (name, int(price), description)).fetchone()
-        DRAFTS.pop(admin, None)
-        return send(admin, f"محصول منتشر شد. شناسه {product['id']}",
-                    [[button("مشاهده محصولات", "menu:products")], [menu_button()]])
+        return product_text(admin, value, text)
     if kind in ("delivery", "preview"):
         if not 1 <= len(text) <= 2000:
             return send(admin, "متن تحویل باید بین ۱ تا ۲۰۰۰ نویسه باشد.")
@@ -267,6 +330,18 @@ def handle(update):
         callback(admin, data.get("data", ""))
     elif "text" in data:
         message(admin, data["text"].strip())
+    else:
+        kind, draft = DRAFTS.get(admin, (None, None))
+        if kind != "product":
+            return
+        stage = draft["stage"]
+        if stage != "photo":
+            return product_prompt(admin, stage, draft, "در این مرحله پیام متنی بفرست.")
+        if data.get("photo"):
+            image = download_photo(data["photo"])
+            if image:
+                return publish_product(admin, draft, image)
+        return product_prompt(admin, stage, draft, "یک عکس معمولی تلگرام با حجم کمتر از یک مگابایت بفرست.")
 
 
 def main():
