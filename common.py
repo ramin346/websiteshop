@@ -1,0 +1,47 @@
+import os
+
+import psycopg
+from psycopg.rows import dict_row
+
+DATABASE_URL = os.environ["DATABASE_URL"]
+
+
+def db():
+    return psycopg.connect(DATABASE_URL, row_factory=dict_row)
+
+
+def initialize():
+    with db() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(4582101)")
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS products (
+                id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                name text NOT NULL, description text NOT NULL,
+                price bigint NOT NULL CHECK (price > 0), active boolean NOT NULL DEFAULT true
+            );
+            CREATE TABLE IF NOT EXISTS orders (
+                id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                product_name text NOT NULL, price bigint NOT NULL, email text NOT NULL,
+                reference text NOT NULL, token_hash text NOT NULL UNIQUE,
+                status text NOT NULL DEFAULT 'pending'
+                    CHECK (status IN ('pending','processing','delivered','cancelled')),
+                delivery text, created_at timestamptz NOT NULL DEFAULT now()
+            );
+            CREATE TABLE IF NOT EXISTS notices (
+                order_id bigint NOT NULL REFERENCES orders(id),
+                admin_id bigint NOT NULL, sent boolean NOT NULL DEFAULT false,
+                PRIMARY KEY (order_id, admin_id)
+            );
+            CREATE TABLE IF NOT EXISTS settings (
+                name text PRIMARY KEY, value text NOT NULL
+            );
+        """)
+
+
+STATUS = {
+    "pending": "در انتظار بررسی پرداخت",
+    "processing": "پرداخت تأیید شد · در حال انجام",
+    "delivered": "تحویل شد",
+    "cancelled": "لغو شد",
+}
+ADMINS = {int(value) for value in os.getenv("TELEGRAM_ADMIN_IDS", "").split(",") if value.strip()}

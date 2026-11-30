@@ -1,0 +1,42 @@
+name: navara
+x-app: &app
+  build: .
+  restart: unless-stopped
+  env_file: ${SHOP_ENV_FILE:-.env}
+  environment:
+    DATABASE_URL: postgresql://shop:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@db:5432/shop
+  depends_on:
+    db:
+      condition: service_healthy
+services:
+  db:
+    image: postgres:15-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: shop
+      POSTGRES_DB: shop
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shop -d shop"]
+      interval: 5s
+      timeout: 4s
+      retries: 10
+  web:
+    <<: *app
+    command: ["gunicorn", "--workers", "2", "--bind", "0.0.0.0:8000", "app:app"]
+    ports:
+      - "127.0.0.1:${SHOP_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 10
+  bot:
+    <<: *app
+    command: ["python", "bot.py"]
+    volumes:
+      - ${SITE_CONTROL_DIR:-./control}:/control
+volumes:
+  db-data:

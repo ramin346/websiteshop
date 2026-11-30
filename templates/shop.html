@@ -1,0 +1,21 @@
+{% extends 'base.html' %}
+{% block content %}
+<section class="hero">
+  <div class="hero-copy">
+    <p class="eyebrow">فروشگاه پلن‌های ChatGPT</p>
+    <h1>با هوش مصنوعی،<br><em>بیشتر پیش برو.</em></h1>
+    <p>پلن مناسب کار یا یادگیری‌ات رو انتخاب کن و وضعیت فعال‌سازی رو از همین‌جا پیگیری کن.</p>
+    <a class="button" href="#plans">مشاهده پلن‌ها</a>
+  </div>
+  <div class="art" aria-hidden="true"><div class="orbit"><div class="core"></div></div><span class="star first">✦</span><span class="star second">✧</span><span class="star third">✦</span></div>
+</section>
+<section class="plans" id="plans">
+<div class="section-head"><h2>پلن‌ها</h2><p>جزئیات و هزینه هر پلن را پیش از ثبت سفارش ببین.</p></div>
+<div class="grid">
+{% for product in products %}
+<article class="card"><span class="tile" aria-hidden="true">✦</span><h3>{{ product.name }}</h3><p>{{ product.description }}</p><div class="price">{{ product.price|money }} <small>تومان</small></div><a class="button" href="{{ url_for('buy', product_id=product.id) }}">انتخاب پلن</a></article>
+{% else %}
+<div class="card empty"><h3>هنوز پلنی به فروشگاه اضافه نشده</h3><p>پلن‌های جدید پس از انتشار در همین بخش نمایش داده می‌شوند.</p></div>
+{% endfor %}
+</div></section>
+{% endblock %}

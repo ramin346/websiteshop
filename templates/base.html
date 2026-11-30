@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}نوارا | فروشگاه پلن‌های هوش مصنوعی{% endblock %}</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800;900&display=swap">
+<link rel="stylesheet" href="{{ url_for('static', filename='shop.css') }}">
+</head>
+<body>
+<header class="site-header"><div class="wrap nav">
+<a class="brand" href="{{ url_for('home') }}"><span class="mark" aria-hidden="true">✦</span> نوارا</a>
+<nav aria-label="منوی فروشگاه"><a href="{{ url_for('home') }}#plans">پلن‌ها</a><a class="outline" href="{{ url_for('lookup') }}">پیگیری سفارش</a></nav>
+</div></header>
+<main class="wrap">{% block content %}{% endblock %}</main>
+<footer class="wrap footer"><a class="brand" href="{{ url_for('home') }}">نوارا</a><span>فروشگاه پلن‌های هوش مصنوعی</span><a href="{{ url_for('lookup') }}">پیگیری سفارش</a></footer>
+</body>
+</html>

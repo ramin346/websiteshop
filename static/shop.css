@@ -1,0 +1,44 @@
+:root{color-scheme:light;--ink:#122e29;--muted:#45615a;--green:#12624e;--line:#dce8e2;--paper:#f7faf8}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--paper);color:var(--ink);font:400 1rem/1.85 Vazirmatn,system-ui,sans-serif}
+a{color:inherit;text-decoration:none}
+h1,h2,h3,p{margin:0}
+a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid #267965;outline-offset:4px}
+.wrap{width:min(1120px,calc(100% - 48px));margin-inline:auto}
+.site-header{border-bottom:1px solid var(--line);background:#fff}
+.nav,.nav nav,.brand,.footer{display:flex;align-items:center;gap:24px}
+.nav{justify-content:space-between;min-height:76px}
+.nav nav{font-weight:600}
+.brand{gap:10px;font-size:1.55rem;font-weight:900}
+.mark,.tile{display:grid;place-items:center;width:42px;height:42px;border-radius:14px;background:#d9eee3;color:var(--green)}
+.outline,.button{display:inline-flex;justify-content:center;align-items:center;padding:9px 19px;border-radius:13px;font-weight:700}
+.outline{border:1px solid var(--line)}
+.button{background:var(--green);color:white;border:0;font:inherit;font-weight:700;cursor:pointer}
+.button:hover{background:#0e4c3d}
+.hero{margin-top:34px;min-height:465px;display:grid;grid-template-columns:1.1fr 1fr;align-items:center;overflow:hidden;border:1px solid #cee4da;border-radius:36px;background:#e7f3eb}
+.hero-copy{padding:48px 52px;position:relative;z-index:1}
+.eyebrow{font-weight:800;color:var(--green);font-size:.94rem}
+.hero h1{font-size:clamp(2.5rem,5.7vw,4.8rem);line-height:1.22;letter-spacing:-.045em;margin:16px 0}
+.hero em{font-style:normal;color:var(--green)}
+.hero-copy>p:not(.eyebrow){max-width:34ch;color:var(--muted)}
+.hero .button{margin-top:25px}
+.art{position:relative;min-height:390px;display:grid;place-items:center;background:radial-gradient(ellipse,#b7e6cf 0%,transparent 68%)}
+.orbit{width:min(75%,350px);aspect-ratio:1;border:1px solid #66a591;border-radius:50%;display:grid;place-items:center;transform:rotate(-22deg);box-shadow:0 0 0 20px #cae9db66,0 0 0 40px #cae9db33}
+.core{width:74%;aspect-ratio:1;border-radius:37% 63% 66% 34% / 45% 39% 61% 55%;background:conic-gradient(from 120deg,#0d4e40,#9ce5bd,#efffdf,#57a88c,#0d4e40);box-shadow:inset -10px -18px 28px #0f5b4e88,0 24px 45px #24776155;position:relative}
+.core:after{content:"";position:absolute;inset:20%;border-radius:50%;background:linear-gradient(145deg,#e8ffe699,#2a7b6444);filter:blur(12px)}
+.star{position:absolute;color:var(--green);font-size:2.5rem}
+.first{top:9%;right:17%}.second{bottom:10%;left:16%}.third{top:20%;left:20%;font-size:1.15rem}
+.plans{padding:58px 0 68px;scroll-margin-top:24px}
+.section-head{margin-bottom:24px}.section-head h2{font-size:2rem}.section-head p,.card p{color:var(--muted)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:18px}
+.card{background:#fff;border:1px solid var(--line);border-radius:25px;padding:26px;box-shadow:0 10px 26px #17382d08;overflow-wrap:anywhere}
+.grid .card{display:flex;flex-direction:column;gap:12px}.grid .price{margin-top:auto}.empty{grid-column:1/-1}
+.price{font-size:1.65rem;font-weight:900;margin-block:10px}.price small{font-size:.9rem}
+.footer{justify-content:space-between;flex-wrap:wrap;border-top:1px solid var(--line);padding-block:24px;color:var(--muted)}
+.panel{max-width:640px;margin:40px auto 70px;padding:clamp(20px,5vw,40px)}.panel h1{font-size:2rem}.panel h2{font-size:1.25rem;margin-top:12px}
+form{display:grid;gap:16px;margin-top:19px}label{display:grid;gap:5px;font-weight:700}
+input{width:100%;border:1px solid #aec8bb;border-radius:12px;padding:10px;background:white;color:var(--ink);font:inherit}
+.notice,.error{padding:12px 15px;border-radius:12px;background:#edf7f0;white-space:pre-wrap;margin-block:12px}.error{background:#fff0ee;color:#912024!important}
+@media(max-width:720px){.wrap{width:calc(100% - 28px)}.hero{grid-template-columns:1fr;margin-top:20px;border-radius:25px}.hero-copy{padding:30px 24px 0}.art{min-height:230px}.orbit{width:160px}.nav,.nav nav,.footer{gap:12px}.nav{min-height:66px}.outline{padding:7px 9px}.plans{padding-top:34px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}

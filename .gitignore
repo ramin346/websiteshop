@@ -1,0 +1,5 @@
+.env
+control/
+__pycache__/
+*.dump
+*.age

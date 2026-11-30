@@ -1,0 +1,15 @@
+{% extends 'base.html' %}
+{% block title %}پیگیری سفارش | نوارا{% endblock %}
+{% block content %}
+<section class="panel card"><h1>پیگیری سفارش</h1>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+{% if order %}
+<p class="eyebrow">{{ status }}</p><h2>{{ order.product_name }}</h2><p>شماره سفارش {{ order.id }} · {{ order.price|money }} تومان</p>
+{% if order.status == 'delivered' %}<h2>جزئیات تحویل</h2><p class="notice">{{ order.delivery }}</p>{% endif %}
+<label>لینک خصوصی پیگیری<input dir="ltr" readonly value="{{ request.url }}"></label>
+<p>برای مراجعه دوباره، این لینک را ذخیره کن.</p>
+{% else %}
+<form method="post"><label>لینک یا کد خصوصی پیگیری<input dir="ltr" name="token" required maxlength="500"></label><button class="button" type="submit">نمایش سفارش</button></form>
+{% endif %}
+</section>
+{% endblock %}
