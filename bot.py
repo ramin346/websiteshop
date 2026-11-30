@@ -42,6 +42,31 @@ def button(text, action):
     return {"text": text, "callback_data": action}
 
 
+def menu_button():
+    return button("🏠 منوی مدیریت", "menu:start")
+
+
+MENU_ACTIONS = {
+    "menu:start": "/start",
+    "menu:add": "/add",
+    "menu:products": "/products",
+    "menu:orders": "/orders",
+    "menu:backup": "/backup",
+    "menu:update": "/update",
+    "menu:help": "/help",
+    "menu:cancel": "/cancel",
+}
+
+
+def show_menu(admin):
+    return send(admin, "مدیریت فروشگاه نوارا\nیکی از گزینه‌ها را انتخاب کن.", [
+        [button("🛍 محصولات", "menu:products"), button("➕ افزودن محصول", "menu:add")],
+        [button("📦 سفارش‌ها", "menu:orders")],
+        [button("💾 دریافت بکاپ", "menu:backup"), button("🔄 به‌روزرسانی", "menu:update")],
+        [button("راهنمای دستورها", "menu:help")],
+    ])
+
+
 def show_order(admin, order_id):
     with db() as conn:
         order = conn.execute("SELECT * FROM orders WHERE id=%s", (order_id,)).fetchone()
@@ -55,6 +80,7 @@ def show_order(admin, order_id):
         rows.append([button("تحویل سفارش", f"deliver:{order_id}")])
     if status in ("pending", "processing"):
         rows.append([button("لغو سفارش", f"cancel:{order_id}")])
+    rows.append([menu_button()])
     return send(admin, f"سفارش {order_id} · {order['product_name']}\n"
                 f"{order['price']:,} تومان · {STATUS[status]}\n"
                 f"ایمیل: {order['email']}\nشماره پرداخت: {order['reference']}", rows)
@@ -117,6 +143,8 @@ def notifications():
 
 
 def callback(admin, action):
+    if action in MENU_ACTIONS:
+        return message(admin, MENU_ACTIONS[action])
     if action == "update":
         if not (CONTROL / "enabled").exists():
             return send(admin, "سرویس به‌روزرسانی سرور هنوز فعال نشده است.")
@@ -129,13 +157,16 @@ def callback(admin, action):
     if not raw_id.isascii() or not raw_id.isdecimal() or len(raw_id) > 18:
         return
     order_id = int(raw_id)
+    if verb == "open":
+        return show_order(admin, order_id)
     if verb == "paid":
         change_order(admin, order_id, ["pending"], "processing")
     elif verb == "cancel":
         change_order(admin, order_id, ["pending", "processing"], "cancelled")
     elif verb == "deliver":
         DRAFTS[admin] = ("delivery", order_id)
-        send(admin, "متن تحویل را بفرست. پس از پیش‌نمایش آن را تأیید کن.")
+        send(admin, "متن تحویل را بفرست. پس از پیش‌نمایش آن را تأیید کن.",
+             [[button("انصراف", "menu:cancel")]])
     elif verb == "confirm" and admin in DRAFTS:
         kind, value = DRAFTS[admin]
         if kind == "preview" and value[0] == order_id:
@@ -146,22 +177,25 @@ def callback(admin, action):
 def message(admin, text):
     command, _, args = text.partition(" ")
     command = command.split("@", 1)[0]
-    if command in ("/start", "/help"):
+    if command == "/start":
+        return show_menu(admin)
+    if command == "/help":
         return send(admin, "/add افزودن محصول\n/products فهرست محصولات\n"
                     "/price شناسه قیمت\n/toggle شناسه\n/orders فهرست سفارش‌ها\n"
-                    "/order شماره\n/backup بکاپ\n/update به‌روزرسانی\n/cancel انصراف")
+                    "/order شماره\n/backup بکاپ\n/update به‌روزرسانی\n/cancel انصراف", [[menu_button()]])
     if command == "/cancel":
         DRAFTS.pop(admin, None)
-        return send(admin, "عملیات جاری لغو شد.")
+        return send(admin, "عملیات جاری لغو شد.", [[menu_button()]])
     if command in ("/update", "/updaete"):
         return send(admin, "نسخه جدید از شاخه تنظیم‌شده روی سرور دریافت شود؟",
-                    [[button("تأیید به‌روزرسانی", "update")]])
+                    [[button("تأیید به‌روزرسانی", "update")], [menu_button()]])
     if command == "/backup":
         backup(admin)
         return
     if command == "/add":
         DRAFTS[admin] = ("product", None)
-        return send(admin, "سه خط بفرست\nنام محصول\nقیمت به تومان (عدد)\nتوضیح محصول")
+        return send(admin, "سه خط بفرست\nنام محصول\nقیمت به تومان (عدد)\nتوضیح محصول",
+                    [[button("انصراف", "menu:cancel")]])
     if command in ("/products", "/orders"):
         with db() as conn:
             if command == "/products":
@@ -170,7 +204,13 @@ def message(admin, text):
             else:
                 rows = conn.execute("SELECT * FROM orders ORDER BY id DESC LIMIT 25").fetchall()
                 lines = [f"{r['id']} · {r['product_name']} · {STATUS[r['status']]}" for r in rows]
-        return send(admin, "\n".join(lines) or "فهرست خالی است.")
+        keys = []
+        if command == "/products":
+            keys.append([button("➕ افزودن محصول", "menu:add")])
+        else:
+            keys.extend([button(f"باز کردن سفارش {row['id']}", f"open:{row['id']}")] for row in rows[:8])
+        keys.append([menu_button()])
+        return send(admin, "\n".join(lines) or "فهرست خالی است.", keys)
     if command in ("/price", "/toggle", "/order"):
         parts = args.split()
         count = 2 if command == "/price" else 1
@@ -205,14 +245,15 @@ def message(admin, text):
             product = conn.execute("INSERT INTO products (name,price,description) VALUES (%s,%s,%s) RETURNING id",
                                    (name, int(price), description)).fetchone()
         DRAFTS.pop(admin, None)
-        return send(admin, f"محصول منتشر شد. شناسه {product['id']}")
+        return send(admin, f"محصول منتشر شد. شناسه {product['id']}",
+                    [[button("مشاهده محصولات", "menu:products")], [menu_button()]])
     if kind in ("delivery", "preview"):
         if not 1 <= len(text) <= 2000:
             return send(admin, "متن تحویل باید بین ۱ تا ۲۰۰۰ نویسه باشد.")
         order_id = value if kind == "delivery" else value[0]
         DRAFTS[admin] = ("preview", (order_id, text))
         return send(admin, f"پیش‌نمایش سفارش {order_id}\n\n{text}",
-                    [[button("ثبت تحویل", f"confirm:{order_id}")]])
+                    [[button("ثبت تحویل", f"confirm:{order_id}"), button("انصراف", "menu:cancel")]])
 
 
 def handle(update):
